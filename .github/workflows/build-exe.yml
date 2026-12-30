@@ -71,7 +71,6 @@ jobs:
             }
           }
           JSON
-          # GitHub fills ${{ }} above; electron-builder fills ${version} and ${ext}
 
       - name: App icon
         shell: pwsh
