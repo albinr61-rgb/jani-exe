@@ -1,1 +1,96 @@
+name: Build EXE
 
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  exe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Prepare app files
+        run: |
+          mkdir -p desktop/www desktop/build
+          cp app.html desktop/www/index.html
+          cat > desktop/main.js <<'JS'
+          const { app, BrowserWindow, shell, Menu } = require('electron');
+          const path = require('path');
+
+          if (!app.requestSingleInstanceLock()) app.quit();
+          let win;
+
+          app.whenReady().then(() => {
+            Menu.setApplicationMenu(null);
+            win = new BrowserWindow({ width: 1200, height: 800, title: 'Zharvi Bill' });
+            win.maximize();
+            // WhatsApp and other web links open in the normal browser
+            win.webContents.setWindowOpenHandler(({ url }) => {
+              if (/^(https?|mailto|whatsapp):/i.test(url)) shell.openExternal(url);
+              return { action: 'deny' };
+            });
+            // no share sheet on PC: PDF and Excel are saved as files instead
+            win.webContents.on('dom-ready', () => {
+              win.webContents.executeJavaScript(
+                "Object.defineProperty(navigator,'canShare',{value:()=>false,configurable:true})");
+            });
+            win.loadFile(path.join(__dirname, 'www', 'index.html'));
+          });
+
+          app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus(); } });
+          app.on('window-all-closed', () => app.quit());
+          JS
+          cat > desktop/package.json <<'JSON'
+          {
+            "name": "zharvi-bill",
+            "productName": "Zharvi Bill",
+            "version": "1.0.${{ github.run_number }}",
+            "description": "Zharvi Bill billing app",
+            "author": "Zharvi",
+            "main": "main.js",
+            "build": {
+              "appId": "com.albinr.billbookapp",
+              "files": ["main.js", "www/**"],
+              "win": { "target": "nsis", "icon": "build/icon.png" },
+              "nsis": {
+                "oneClick": false,
+                "allowToChangeInstallationDirectory": true,
+                "createDesktopShortcut": "always",
+                "createStartMenuShortcut": true,
+                "artifactName": "ZharviBill-Setup-${version}.${ext}"
+              }
+            }
+          }
+          JSON
+          # GitHub fills ${{ }} above; electron-builder fills ${version} and ${ext}
+
+      - name: App icon
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $src = [System.Drawing.Image]::FromFile("$PWD\icon.png")
+          $bmp = New-Object System.Drawing.Bitmap 512, 512
+          $g = [System.Drawing.Graphics]::FromImage($bmp)
+          $g.InterpolationMode = 'HighQualityBicubic'
+          $g.DrawImage($src, 0, 0, 512, 512)
+          $bmp.Save("$PWD\desktop\build\icon.png", [System.Drawing.Imaging.ImageFormat]::Png)
+
+      - name: Build installer
+        working-directory: desktop
+        run: |
+          npm install --save-dev electron@39 electron-builder@26
+          npx electron-builder --win --x64 --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bill-book-exe
+          path: desktop/dist/*.exe
